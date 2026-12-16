@@ -27,6 +27,8 @@ use Milpa\Live\ValueObjects\StateSnapshot;
  * The component-driven loop: mounts Live components, dispatches keys into their
  * state, and re-renders the whole screen each tick. Simpler and more wasteful
  * than {@see RetainedTuiLoop}, which diffs instead of repainting.
+ *
+ * @deprecated Superseded by {@see RetainedTuiLoop}; scheduled for removal in v1.0 (greenhouse decisions/0650).
  */
 final class InteractiveTuiLoop
 {

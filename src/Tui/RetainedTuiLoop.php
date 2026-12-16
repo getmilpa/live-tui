@@ -504,11 +504,17 @@ final class RetainedTuiLoop
      */
     public function nextFrameBytes(): string
     {
-        $buffer = $this->currentBuffer();
+        $root = ($this->rootFactory)($this);
+        if (!$root instanceof TuiNode) {
+            throw new \RuntimeException('Retained TUI root factory must return a TuiNode.');
+        }
+
+        $rendered = $this->renderer->renderWithCaret($root, $this->width, $this->height, $this->focusedId());
+        $buffer = $rendered['buffer'];
+        $cursor = $this->formatHardwareCursor($rendered['caret']);
 
         if ($this->previousBuffer === null) {
-            $bytes = "\033[H" . $this->paintLines($buffer->lines());
-            $bytes .= $this->positionHardwareCursor();
+            $bytes = "\033[H" . $this->paintLines($buffer->lines()) . $cursor;
             $this->previousBuffer = $buffer;
 
             return $this->sync->wrap($bytes);
@@ -518,41 +524,27 @@ final class RetainedTuiLoop
         $this->previousBuffer = $buffer;
 
         if ($diff->isEmpty()) {
-            $cursor = $this->positionHardwareCursor();
-
             return $cursor === '' ? '' : $this->sync->wrap($cursor);
         }
 
-        $bytes = $this->paintDiff($diff);
-        $bytes .= $this->positionHardwareCursor();
+        $bytes = $this->paintDiff($diff) . $cursor;
 
         return $this->sync->wrap($bytes);
     }
 
     /**
-     * Asks the renderer for the focused node's caret position (via
-     * {@see RetainedTuiRenderer::caretPosition()}, which delegates to
-     * {@see FocusableInterface}) and emits the cursor-position escape
-     * pointing the hardware cursor at that cell. The marker APC cannot
-     * live in the cell-addressed {@see VirtualTerminalBuffer} (it is
-     * zero-width), so the position is derived from the renderer's own
-     * frame — not from the painted output — which keeps the buffer and
-     * the caret concern cleanly separated.
+     * Formats the hardware cursor escape for the focused caret position resolved
+     * during the single layout/render pass, or empty when ANSI mode is off or no
+     * focused node exposes a caret.
+     *
+     * @param array{int, int}|null $caret
      */
-    private function positionHardwareCursor(): string
+    private function formatHardwareCursor(?array $caret): string
     {
-        if (!$this->ansi) {
+        if (!$this->ansi || $caret === null) {
             return '';
         }
-        $root = ($this->rootFactory)($this);
-        if (!$root instanceof TuiNode) {
-            return '';
-        }
-        $pos = $this->renderer->caretPosition($root, $this->width, $this->height, $this->focusedId());
-        if ($pos === null) {
-            return '';
-        }
-        [$row, $col] = $pos;
+        [$row, $col] = $caret;
         $row1 = $row + 1;
         $col1 = $col + 1;
 
