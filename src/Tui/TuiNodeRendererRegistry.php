@@ -36,7 +36,7 @@ final class TuiNodeRendererRegistry implements TuiNodeRendererRegistryInterface
      */
     public function register(TuiNodeRendererInterface $renderer): void
     {
-        array_unshift($this->renderers, $renderer);
+        $this->renderers[] = $renderer;
     }
 
     /**

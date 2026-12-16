@@ -39,9 +39,22 @@ final readonly class RetainedTuiRenderer
      */
     public function render(TuiNode $root, int $width, int $height, ?string $focusedId = null): VirtualTerminalBuffer
     {
+        return $this->renderWithCaret($root, $width, $height, $focusedId)['buffer'];
+    }
+
+    /**
+     * Lays out the tree once, composites every node into a buffer, and captures the
+     * focused node's absolute hardware caret cell from the same rendered frame — avoiding
+     * a second root build and second layout pass per tick (greenhouse decisions/0650).
+     *
+     * @return array{buffer: VirtualTerminalBuffer, caret: array{int, int}|null}
+     */
+    public function renderWithCaret(TuiNode $root, int $width, int $height, ?string $focusedId = null): array
+    {
         $viewport = new TuiBounds(0, 0, $width, $height);
         $layout = $this->layout->layout($root, $viewport);
         $buffer = new VirtualTerminalBuffer($width, $height);
+        $caret = null;
 
         foreach ($layout->paintOrder as $id) {
             $node = $layout->nodeFor($id);
@@ -68,10 +81,19 @@ final readonly class RetainedTuiRenderer
                 }
             }
 
-            $buffer->writeFrame($bounds, $renderer->render($node, new TuiRenderContext($bounds, $focusedId, $layout)));
+            $frame = $renderer->render($node, new TuiRenderContext($bounds, $focusedId, $layout));
+            $buffer->writeFrame($bounds, $frame);
+
+            if ($focusedId !== null && $focusedId !== '' && $id === $focusedId && $renderer instanceof FocusableInterface) {
+                $relative = $renderer->caretPosition(implode("\n", $frame->lines));
+                if ($relative !== null) {
+                    [$row, $col] = $relative;
+                    $caret = [$bounds->y + $row, $bounds->x + $col];
+                }
+            }
         }
 
-        return $buffer;
+        return ['buffer' => $buffer, 'caret' => $caret];
     }
 
     /**

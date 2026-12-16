@@ -22,6 +22,7 @@ use Milpa\Live\Events\LiveEventEmitter;
 use Milpa\Live\Rendering\ViewModel\DashboardViewModelFields;
 use Milpa\Live\Tui\TerminalTheme;
 use Milpa\Live\Tui\TuiString;
+use Milpa\Live\ValueObjects\ComponentContract;
 use Milpa\Live\ValueObjects\RenderRequest;
 use Milpa\Live\ValueObjects\RenderResult;
 use Milpa\Live\ValueObjects\RenderTarget;
@@ -57,13 +58,17 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
         'dashboard-alert-list',
         'metric-card',
         'data-table',
+        'state-machine',
+        'content',
     ];
 
     public function __construct(
         ?TerminalThemeInterface $theme = null,
         private ?MilpaEventDispatcherInterface $dispatcher = null,
+        private string $locale = 'en',
     ) {
         $this->theme = $theme ?? new TerminalTheme();
+        LiveEventEmitter::declareTo($dispatcher);
     }
 
     /**
@@ -96,10 +101,12 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
                 $options = $request->options;
 
                 $output = match ($contract->name) {
-                    'autocomplete' => $this->autocomplete($state, $request->props, $width, $options),
+                    'autocomplete' => $this->autocomplete($contract, $state, $request->props, $width, $options),
                     'input', 'textarea', 'select', 'checkbox' => $this->field($contract->name, $state, $request->props, $width, $options),
                     'metric-card' => $this->metric($state, $request->props, $width, $options),
-                    'data-table' => $this->dataTable($state, $request->props, $width, $options),
+                    'data-table' => $this->dataTable($contract, $state, $request->props, $width, $options),
+                    'state-machine' => $this->stateMachine($contract, $state, $request->props, $width, $options),
+                    'content' => $this->content($state, $request->props, $width, $options),
                     'dashboard-sidebar' => $this->sidebar($state, $request->props, $width, $options),
                     'dashboard-action-button' => $this->actionButton($state, $request->props, $width, $options),
                     'dashboard-alert-list' => $this->alertList($state, $request->props, $width, $options),
@@ -124,8 +131,9 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
      * @param array<string, mixed> $props
      * @param array<string, mixed> $options
      */
-    private function autocomplete(StateSnapshot $state, array $props, int $width, array $options): string
+    private function autocomplete(ComponentContract $contract, StateSnapshot $state, array $props, int $width, array $options): string
     {
+        $messages = $this->messages($contract, $state);
         $label = $this->text($props['label'] ?? $state->meta['label'] ?? 'Autocomplete');
         $source = $this->text($props['source'] ?? $state->meta['source'] ?? '');
         $query = $this->text($state->data['query'] ?? '');
@@ -155,7 +163,7 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
                 $lines[] = ' ' . $marker . ' ' . ($index + 1) . '. ' . $this->label($item) . $this->valueSuffix($item);
             }
         } elseif ((bool) ($state->data['open'] ?? false)) {
-            $lines[] = $this->theme->style('No suggestions', 'muted');
+            $lines[] = $this->theme->style($messages['no_results'] ?? 'No suggestions', 'muted');
         }
 
         $lines[] = $this->theme->style('Actions: search, select, remove, clear', 'muted');
@@ -256,8 +264,9 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
      * @param array<string, mixed> $props
      * @param array<string, mixed> $options
      */
-    private function dataTable(StateSnapshot $state, array $props, int $width, array $options): string
+    private function dataTable(ComponentContract $contract, StateSnapshot $state, array $props, int $width, array $options): string
     {
+        $messages = $this->messages($contract, $state);
         $caption = $this->text($state->meta['caption'] ?? $props['caption'] ?? 'Data table');
         $columns = $this->columns($state->meta['columns'] ?? []);
         $rows = $this->rows($state->meta['rows'] ?? []);
@@ -305,8 +314,159 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
         if ($sortBy !== '') {
             $lines[] = $this->theme->style('Sorted by ' . $sortBy . ' ' . $this->text($state->data['sortDirection'] ?? 'asc'), 'muted');
         }
+        if ($selectable) {
+            $selectedWord = $messages['selected'] ?? 'selected';
+            $lines[] = $this->theme->style(count($selected) . ' ' . $selectedWord, 'muted');
+        }
 
         return $this->box('data-table', $lines, $width, $focused);
+    }
+
+    /**
+     * @param array<string, mixed> $props
+     * @param array<string, mixed> $options
+     */
+    private function stateMachine(ComponentContract $contract, StateSnapshot $state, array $props, int $width, array $options): string
+    {
+        $messages = $this->messages($contract, $state);
+        $current = $this->text($state->data['state'] ?? '');
+        $machine = is_array($state->meta['machine'] ?? null)
+            ? $state->meta['machine']
+            : (is_array($props['machine'] ?? null) ? $props['machine'] : []);
+        $transitions = is_array($machine['transitions'] ?? null) ? $machine['transitions'] : [];
+
+        $available = [];
+        if (array_is_list($transitions)) {
+            foreach ($transitions as $transition) {
+                if (is_array($transition) && ($transition['from'] ?? null) === $current && is_string($transition['on'] ?? null)) {
+                    $event = $this->text($transition['on']);
+                    if ($event !== '' && !in_array($event, $available, true)) {
+                        $available[] = $event;
+                    }
+                }
+            }
+        } elseif (is_array($transitions[$current] ?? null)) {
+            foreach (array_keys($transitions[$current]) as $event) {
+                $name = $this->text((string) $event);
+                if ($name !== '') {
+                    $available[] = $name;
+                }
+            }
+        }
+
+        $stateLabel = $messages['state'] ?? 'State:';
+        $lines = [
+            $stateLabel . ' ' . $this->theme->style($current !== '' ? $current : '(unknown)', 'title'),
+        ];
+        if ($available !== []) {
+            $lines[] = $this->theme->style('Transitions: ' . implode(', ', $available), 'muted');
+        } else {
+            $lines[] = $this->theme->style('No transitions available', 'muted');
+        }
+
+        return $this->box('state-machine', $lines, $width, $this->focused($options));
+    }
+
+    /**
+     * @param array<string, mixed> $props
+     * @param array<string, mixed> $options
+     */
+    private function content(StateSnapshot $state, array $props, int $width, array $options): string
+    {
+        $heading = $this->text($state->meta['heading'] ?? $props['heading'] ?? '');
+        $roles = is_array($state->meta['roles'] ?? null)
+            ? $state->meta['roles']
+            : (is_array($props['roles'] ?? null) ? $props['roles'] : []);
+        $rows = $this->rows($props['rows'] ?? $state->data['rows'] ?? []);
+        $titleField = is_string($roles['title'] ?? null) ? $roles['title'] : 'title';
+        $leadField = is_string($roles['lead'] ?? null) ? $roles['lead'] : null;
+        $bodyField = is_string($roles['body'] ?? null) ? $roles['body'] : 'body';
+        $metaFields = is_array($roles['meta'] ?? null) ? $roles['meta'] : [];
+
+        $lines = [];
+        if ($heading !== '') {
+            $lines[] = $this->theme->style($heading, 'title');
+        }
+
+        foreach ($rows as $index => $row) {
+            if ($index > 0 || $heading !== '') {
+                $lines[] = '';
+            }
+            $title = $this->text($row[$titleField] ?? '');
+            if ($title !== '') {
+                $lines[] = $this->theme->style($title, 'title');
+            }
+            if ($leadField !== null) {
+                $lead = $this->text($row[$leadField] ?? '');
+                if ($lead !== '') {
+                    $lines[] = $this->theme->style($lead, 'accent');
+                }
+            }
+            $metaParts = [];
+            foreach ($metaFields as $field) {
+                if (is_string($field) && isset($row[$field])) {
+                    $value = $this->text($row[$field]);
+                    if ($value !== '') {
+                        $metaParts[] = $value;
+                    }
+                }
+            }
+            if ($metaParts !== []) {
+                $lines[] = $this->theme->style(implode(' · ', $metaParts), 'muted');
+            }
+            $body = is_scalar($row[$bodyField] ?? null) ? trim((string) $row[$bodyField]) : '';
+            if ($body !== '') {
+                $lines[] = strip_tags($body);
+            }
+        }
+
+        if ($lines === []) {
+            $lines[] = $this->theme->style('No entries', 'muted');
+        }
+
+        return $this->box('content', $lines, $width, $this->focused($options));
+    }
+
+    /**
+     * Resolves localized component words from the contract's message catalogue, falling back to English per key.
+     *
+     * @return array<string, string>
+     */
+    private function messages(ComponentContract $contract, StateSnapshot $state): array
+    {
+        $path = $contract->presentation?->messages;
+        if (!is_string($path) || $path === '' || !is_file($path)) {
+            return [];
+        }
+
+        $loaded = require $path;
+        if (!is_array($loaded)) {
+            return [];
+        }
+
+        $locale = $this->locale;
+        if (is_string($state->data['locale'] ?? null) && $state->data['locale'] !== '') {
+            $locale = $state->data['locale'];
+        } elseif (is_string($state->meta['locale'] ?? null) && $state->meta['locale'] !== '') {
+            $locale = $state->meta['locale'];
+        }
+
+        $base = is_array($loaded['en'] ?? null) ? $loaded['en'] : [];
+        $exact = is_array($loaded[$locale] ?? null) ? $loaded[$locale] : [];
+        $short = str_contains($locale, '-') || str_contains($locale, '_')
+            ? strtolower(preg_split('/[-_]/', $locale)[0] ?? $locale)
+            : strtolower($locale);
+        $lang = is_array($loaded[$short] ?? null) ? $loaded[$short] : [];
+
+        $merged = array_merge($base, $lang, $exact);
+        $strings = [];
+        foreach ($merged as $key => $value) {
+            if (is_string($key) && is_string($value)) {
+                $strings[$key] = $value;
+            }
+        }
+
+        return $strings;
     }
 
     /**
@@ -640,6 +800,10 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
      */
     private function options(mixed $raw): array
     {
+        if (is_string($raw) && $raw !== '') {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
         if (!is_array($raw)) {
             return [];
         }
@@ -651,6 +815,12 @@ final readonly class TuiComponentRenderer implements ComponentRendererInterface
                     'value' => $this->text($option['value'] ?? $key),
                     'label' => $this->text($option['label'] ?? $option['value'] ?? $key),
                     'disabled' => (bool) ($option['disabled'] ?? false),
+                ];
+            } elseif (is_string($key) && is_scalar($option)) {
+                $options[] = [
+                    'value' => $this->text($key),
+                    'label' => $this->text((string) $option),
+                    'disabled' => false,
                 ];
             }
         }
