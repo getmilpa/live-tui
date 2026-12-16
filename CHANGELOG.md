@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/getmilpa/live-tui/compare/v0.9.1...v0.10.0) (2026-12-16)
+
+
+### Features
+
+* **live-tui:** add state-machine/content parity, locale catalogs, FIFO renderer order, and single-pass caret render ([#39](https://github.com/getmilpa/live-tui/issues/39)) ([1a0f902](https://github.com/getmilpa/live-tui/commit/1a0f902b4386c0097a446cd7c5429a57f69ac40f))
+
 ## [0.9.1](https://github.com/getmilpa/live-tui/compare/v0.9.0...v0.9.1) (2026-09-29)
 
 
