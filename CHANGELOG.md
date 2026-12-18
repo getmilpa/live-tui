@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.1](https://github.com/getmilpa/live-tui/compare/v0.10.0...v0.10.1) (2026-12-18)
+
+### Bug Fixes
+
+* Require `symfony/polyfill-mbstring` in production so backward word navigation respects UTF-8 character positions without native mbstring.
+
 ## [0.10.0](https://github.com/getmilpa/live-tui/compare/v0.9.1...v0.10.0) (2026-12-16)
 
 

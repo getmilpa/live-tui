@@ -39,6 +39,13 @@ final class InputPrimitivesTest extends TestCase
 {
     // ---- WordNavigation ------------------------------------------------
 
+    public function testStandaloneWordNavigationHasAMultibyteFallback(): void
+    {
+        $manifest = json_decode((string) file_get_contents(\dirname(__DIR__, 2) . '/composer.json'), true, 512, \JSON_THROW_ON_ERROR);
+
+        self::assertArrayHasKey('symfony/polyfill-mbstring', $manifest['require']);
+    }
+
     /**
      * @return array<string, array{0: string, 1: int, 2: int}>
      */
@@ -53,6 +60,8 @@ final class InputPrimitivesTest extends TestCase
             'trailing spaces are skipped' => ['hola   ', 7, 0],
             'punctuation is its own run' => ['hola, mundo', 5, 4],
             'accents count as one char' => ['cañón total', 11, 6],
+            'both words contain accents' => ['árbol café', 10, 6],
+            'jump over the space and the accented first word' => ['árbol café', 6, 0],
         ];
     }
 
